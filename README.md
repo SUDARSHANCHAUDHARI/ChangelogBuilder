@@ -11,6 +11,13 @@
 
 Turns git history into clean release notes. Filters noise (merges, Dependabot, chore/ci), groups by conventional-commit type, and emits both a full markdown changelog and a Play Store-ready blurb (500-char cap). Stdlib only.
 
+## Screenshot
+
+<!-- Add a screenshot at docs/screenshot.png, then uncomment:
+<p align="center"><img src="docs/screenshot.png" alt="ChangelogBuilder screenshot" width="640"></p>
+-->
+_Screenshot coming soon._
+
 ## Installation
 
 Clone the private repository, then run the documented commands from its root. Install any dependencies listed under Requirements.
