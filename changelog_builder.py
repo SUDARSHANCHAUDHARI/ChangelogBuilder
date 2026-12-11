@@ -21,7 +21,6 @@ import subprocess
 from pathlib import Path
 from datetime import datetime
 
-HERE = Path(__file__).resolve().parent
 W, B, DIM, G, CY, Y = "\033[0m", "\033[1m", "\033[90m", "\033[32m", "\033[36m", "\033[33m"
 
 TYPES = [("feat", "✨ New"), ("fix", "🐛 Fixes"), ("perf", "⚡ Performance"),
@@ -30,26 +29,43 @@ TYPES = [("feat", "✨ New"), ("fix", "🐛 Fixes"), ("perf", "⚡ Performance")
          ("chore", "🧹 Chore")]
 NOISE = re.compile(r'^(Merge |Merge branch|Merge pull|Bump |dependabot|\[skip ci\])', re.I)
 CONV = re.compile(r'^(\w+)(\([^)]*\))?!?:\s*(.+)$')
+CTRL = re.compile(r'[\x00-\x1f\x7f-\x9f]')
+MD_SPECIAL = re.compile(r'([\\`\[\]|])')
 
 
-def git(repo: Path, args: list) -> str:
-    return subprocess.run(["git", "-C", str(repo)] + args, capture_output=True, text=True).stdout.strip()
+def clean(s: str) -> str:
+    # commit subjects are untrusted: drop control chars (terminal escape sequences)
+    return CTRL.sub("", s)
+
+
+def md_escape(s: str) -> str:
+    # untrusted text into markdown: no links, code spans, table cells, raw HTML or line breaks
+    s = MD_SPECIAL.sub(r'\\\1', s.replace("\r", " ").replace("\n", " "))
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def git(repo: Path, args: list, check: bool = True) -> str:
+    r = subprocess.run(["git", "-C", str(repo)] + args, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        print(f"git {args[0]} failed: {r.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def last_tag(repo: Path) -> str:
-    return git(repo, ["describe", "--tags", "--abbrev=0"])
+    return git(repo, ["describe", "--tags", "--abbrev=0"], check=False)
 
 
 def get_commits(repo: Path, since: str, days: int) -> list:
     args = ["log", "--no-merges", "--pretty=format:%s"]
     if since:
-        args.insert(1, f"{since}..HEAD")
+        args += ["--end-of-options", f"{since}..HEAD"]
     elif days:
         args.insert(1, f"--since={days}.days.ago")
     else:
         args += ["-50"]
     out = git(repo, args)
-    return [l for l in out.splitlines() if l.strip() and not NOISE.match(l.strip())]
+    return [clean(l) for l in out.splitlines() if l.strip() and not NOISE.match(l.strip())]
 
 
 def group(commits: list) -> dict:
@@ -66,16 +82,16 @@ def group(commits: list) -> dict:
 
 
 def render_md(buckets: dict, title: str) -> str:
-    lines = [f"# {title}", ""]
+    lines = [f"# {md_escape(title)}", ""]
     for t, label in TYPES:
         items = buckets.get(t, [])
         if items:
             lines.append(f"## {label}")
-            lines += [f"- {i}" for i in items]
+            lines += [f"- {md_escape(i)}" for i in items]
             lines.append("")
     if buckets.get("_other"):
         lines.append("## Other")
-        lines += [f"- {i}" for i in buckets["_other"]]
+        lines += [f"- {md_escape(i)}" for i in buckets["_other"]]
         lines.append("")
     return "\n".join(lines).strip()
 
@@ -85,7 +101,7 @@ def render_playstore(buckets: dict, limit: int = 500) -> str:
     picks = []
     for t in ("feat", "fix", "perf"):
         for i in buckets.get(t, []):
-            s = i[0].upper() + i[1:]
+            s = i[:1].upper() + i[1:]
             picks.append(f"• {s}")
     text = "What's new:\n" + "\n".join(picks)
     if len(text) > limit:
@@ -93,6 +109,8 @@ def render_playstore(buckets: dict, limit: int = 500) -> str:
         out = "What's new:\n"
         for p in picks:
             if len(out) + len(p) + 1 > limit:
+                if out == "What's new:\n":
+                    out += p[:limit - len(out) - 1] + "…"
                 break
             out += p + "\n"
         text = out.rstrip()
@@ -137,7 +155,7 @@ def main():
     print(md)
     print()
     if a.md:
-        out = HERE / f"CHANGELOG-{datetime.now().strftime('%Y-%m-%d')}.md"
+        out = repo / f"CHANGELOG-{datetime.now().strftime('%Y-%m-%d')}.md"
         out.write_text(md + "\n", encoding="utf-8")
         print(f"  {G}wrote {out}{W}\n")
 
